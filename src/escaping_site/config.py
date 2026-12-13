@@ -161,18 +161,26 @@ def _load_config(path: Path) -> object:
         data = yaml.load(text, Loader=_StrictYAMLLoader)  # noqa: S506 - SafeLoader subclass
     except yaml.YAMLError as exc:
         raise ConfigError([_yaml_problem(path, exc)]) from None
+    except ValueError:
+        raise ConfigError([f"{path.name}: invalid YAML scalar value"]) from None
     return {} if data is None else data
 
 
 def _yaml_problem(path: Path, exc: yaml.YAMLError) -> str:
     mark = getattr(exc, "problem_mark", None)
     where = f"{path.name}:{mark.line + 1}:{mark.column + 1}" if mark else path.name
-    problem = getattr(exc, "problem", None) or "invalid YAML"
-    if "duplicate key" in str(exc).lower():
-        problem = "the same key appears twice"
-    elif "constructor for the tag" in str(problem):
-        problem = "YAML tags such as !!python are not allowed"
-    return f"{where}: {problem}"
+    # Parser messages may quote scalar values, aliases, tags or other input.
+    problem = getattr(exc, "problem", None) or ""
+    for prefix, reason in (
+        ("duplicate key:", "the same key appears twice"),
+        ("could not determine a constructor for the tag", "unsupported YAML tag"),
+        ("found undefined alias", "undefined YAML alias"),
+        ("unhashable mapping key:", "mapping key must be a scalar"),
+        ("found unknown escape character", "invalid YAML escape sequence"),
+    ):
+        if problem.startswith(prefix):
+            return f"{where}: {reason}"
+    return f"{where}: invalid YAML"
 
 
 def validate_content_overrides(data: object) -> None:

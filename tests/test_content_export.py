@@ -7,11 +7,14 @@ tests own the exported files and the export directory.
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 import yaml
 
+from escaping_site import issue_content
+from escaping_site.build_result import Diagnostic
 from escaping_site.cli import main
 from escaping_site.output_staging import OUTPUT_MARKER
 
@@ -87,6 +90,114 @@ def _read(path: Path) -> tuple[dict[str, object], str]:
     assert text.startswith("---\n")
     head, body = text[4:].split("\n---\n", 1)
     return yaml.safe_load(head), body
+
+
+def _tree(directory: Path) -> dict[Path, bytes]:
+    return {
+        path.relative_to(directory): path.read_bytes()
+        for path in sorted(directory.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _tree_hash(files: dict[Path, bytes]) -> str:
+    digest = sha256()
+    for path, contents in files.items():
+        digest.update(path.as_posix().encode() + b"\0" + sha256(contents).digest())
+    return digest.hexdigest()
+
+
+def test_duplicate_issue_numbers_abort_in_either_order(
+    site: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _export(site, [_PLAIN, _IDEA, _ABOUT]) == 0
+    directory = site / "build/content"
+    original = _tree(directory)
+    manifest = json.loads(original[Path("manifest.json")])
+    listed = [*manifest["blog"], *manifest["ideas"], manifest["about"]]
+    assert len(listed) == 3
+    assert set(original) == {
+        Path("manifest.json"),
+        Path(OUTPUT_MARKER),
+        *(Path(entry["path"]) for entry in listed),
+    }
+    capsys.readouterr()
+
+    for duplicate in (
+        _issue(2, "Conflicting revision", "Different text.", "type:blog"),
+        _issue(2, "Conflicting type", "Different text.", "type:idea"),
+    ):
+        errors = []
+        for issues in ([_PLAIN, duplicate], [duplicate, _PLAIN]):
+            assert _export(site, issues) == 1
+            errors.append(capsys.readouterr().err)
+            assert _tree(directory) == original
+        assert errors[0] == errors[1]
+        assert "Issue #2: duplicate Issue number" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "bodies",
+    [
+        ("First.", "Second.", "Third."),
+        ("Repeated.",) * 3,
+        ("Repeated.", "Changed.", "Repeated."),
+    ],
+    ids=["distinct", "repeated", "one-changed"],
+)
+def test_batch_body_cache_preserves_all_export_bytes(
+    site: Path, monkeypatch: pytest.MonkeyPatch, bodies: tuple[str, ...]
+) -> None:
+    issues = [
+        _issue(number, f"Post {number}", body, "type:blog")
+        for number, body in enumerate(bodies, 1)
+    ]
+    directory = site / "build/content"
+    render = issue_content.render_body
+    calls: list[str] = []
+
+    def count_render(body: str) -> tuple[str | None, tuple[Diagnostic, ...]]:
+        calls.append(body)
+        return render(body)
+
+    monkeypatch.setattr(issue_content, "render_body", count_render)
+    for _ in range(2):
+        calls.clear()
+        assert _export(site, issues) == 0
+        assert calls == list(dict.fromkeys(bodies))
+    cached = _tree(directory)
+
+    monkeypatch.setattr(issue_content, "cache", lambda render: render)
+    calls.clear()
+    assert _export(site, issues) == 0
+    assert calls == list(bodies)
+    uncached = _tree(directory)
+    assert len(cached) == len(uncached) == len(issues) + 2
+    assert _tree_hash(cached) == _tree_hash(uncached)
+    assert cached == uncached
+
+
+@pytest.mark.parametrize(
+    ("body", "description"),
+    [
+        ("![Picture](https://example.org/p.png)", ""),
+        ("```mermaid-cli\nExample command.\n```", "Example command."),
+        ('---\ndescription: ""\n---\nBody.', None),
+    ],
+    ids=["image-only", "ordinary-code", "explicit-empty"],
+)
+def test_export_description_contract(
+    site: Path, body: str, description: str | None
+) -> None:
+    status = _export(site, [_issue(1, "Post", body, "type:blog")])
+    directory = site / "build/content"
+    manifest = json.loads((directory / "manifest.json").read_bytes())
+    if description is None:
+        assert status == 2 and manifest["skipped_issues"] == [1]
+        assert not (directory / "blog/1.md").exists()
+    else:
+        assert status == 0 and manifest["skipped_issues"] == []
+        assert _read(directory / "blog/1.md")[0]["description"] == description
 
 
 def test_export_writes_each_published_issue_and_a_manifest(site: Path) -> None:

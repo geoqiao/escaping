@@ -4,13 +4,56 @@ import json
 import os
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from escaping_site.content_validation import validate_authored_content
+from escaping_site.issue_content import ContentRules, compile_issues
 from escaping_site.local_draft import prepare_local_draft
+from escaping_site.models.issue_snapshot import IssueSnapshot
 from escaping_site.utils.frontmatter import parse_front_matter, parse_yaml_envelope
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        (
+            'created_date: "2026-02-01"\nupdate_date: "2026-01-31"',
+            "UPDATE_DATE_BEFORE_CREATED",
+        ),
+        ('created_date: "٢٠٢٤-02-29"\nupdate_date: "2024-02-29"', None),
+        ('created_date: "2026-02-01"\nupdate_date: "2026-02-02"', None),
+        (
+            'created_date: "2026-02-29"\nupdate_date: "2026-03-01"',
+            "CREATED_DATE_INVALID",
+        ),
+        ('created_date: "2026-02-01"\nupdate_date: 2026-02-02', "UPDATE_DATE_INVALID"),
+    ],
+)
+def test_draft_and_compiler_agree_on_authored_dates(
+    metadata: str, expected: str | None
+) -> None:
+    payload, draft_diagnostics = prepare_local_draft(
+        f"---\ntitle: Draft\ntype: blog\n{metadata}\n---\nBody."
+    )
+    timestamp = datetime(2026, 3, 1, tzinfo=UTC)
+    snapshot = IssueSnapshot(
+        number=1,
+        title="Draft",
+        body=payload["body"] if payload else f"---\n{metadata}\n---\nBody.",
+        author="alice",
+        labels=("published", "type:blog"),
+        created_at=timestamp,
+        updated_at=timestamp,
+        is_pull_request=False,
+    )
+    compiled = compile_issues(ContentRules(("alice",)), [snapshot])
+    codes = [] if expected is None else [expected]
+    assert [diagnostic.code for diagnostic in draft_diagnostics] == codes
+    assert [diagnostic.code for diagnostic in compiled.diagnostics] == codes
+    assert (payload is not None) == bool(compiled.blogs) == (expected is None)
 
 
 @pytest.mark.parametrize("ending", ["\n", "\r\n", "\r"])

@@ -109,6 +109,27 @@ def test_config_file_errors_point_at_the_line(tmp_path: Path) -> None:
         read_content_overrides(tmp_path / "missing.yaml")
 
 
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("security:\n  token_env: *private-value\n", "undefined YAML alias"),
+        ("github:\n  ? [private-value]\n  : 1\n", "mapping key must be a scalar"),
+        (
+            'security:\n  token_env: "private-value\\q"\n',
+            "invalid YAML escape sequence",
+        ),
+    ],
+)
+def test_config_yaml_errors_hide_input(tmp_path: Path, text: str, reason: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError) as error:
+        read_content_overrides(path)
+    assert str(error.value).startswith("config.yaml:2:")
+    assert reason in str(error.value)
+    assert "private-value" not in str(error.value)
+
+
 def test_empty_config_file_is_all_defaults_and_token_env_is_a_name(
     tmp_path: Path,
 ) -> None:
