@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 
 from marko import HTMLRenderer, Markdown
 from marko.block import Paragraph
@@ -69,18 +69,21 @@ def _valid_description(value: str) -> bool:
     )
 
 
-def _valid_date(value: object, style: str | None) -> bool:
+def parse_authored_date(value: str) -> date:
+    return datetime.strptime(value, "%Y-%m-%d").date()
+
+
+def _quoted_date(value: object, style: str | None) -> date | None:
     if (
         not isinstance(value, str)
         or style not in ("'", '"')
         or not _DATE_RE.fullmatch(value)
     ):
-        return False
+        return None
     try:
-        datetime.strptime(value, "%Y-%m-%d")
+        return parse_authored_date(value)
     except ValueError:
-        return False
-    return True
+        return None
 
 
 def validate_authored_content(
@@ -88,11 +91,13 @@ def validate_authored_content(
     content_type: str,
     tags: Sequence[str],
     parsed: ParsedFrontMatter,
+    *,
+    default_created_date: date | None = None,
 ) -> tuple[Diagnostic, ...]:
     """Validate native title, resolved type/tag names and explicit metadata only.
 
-    Callers own input shape and type selection. Missing metadata stays missing;
-    Issue label normalization and Local Draft field restrictions stay at intake.
+    Callers own input shape and type selection. The Issue's creation date, when
+    available, can be used to validate an update with no authored creation date.
     """
     errors: list[Diagnostic] = []
     fields = parsed.fields
@@ -122,10 +127,12 @@ def validate_authored_content(
                 field="description",
             )
         )
+    dates: dict[str, date | None] = {"created_date": default_created_date}
     for name in ("created_date", "update_date"):
-        if name in fields and not _valid_date(
-            fields[name], parsed.scalar_styles.get(name)
-        ):
+        if name not in fields:
+            continue
+        dates[name] = _quoted_date(fields[name], parsed.scalar_styles.get(name))
+        if dates[name] is None:
             errors.append(
                 Diagnostic(
                     "error",
@@ -134,6 +141,21 @@ def validate_authored_content(
                     field=name,
                 )
             )
+    created_date = dates["created_date"]
+    update_date = dates.get("update_date")
+    if (
+        created_date is not None
+        and update_date is not None
+        and update_date < created_date
+    ):
+        errors.append(
+            Diagnostic(
+                "error",
+                "UPDATE_DATE_BEFORE_CREATED",
+                "update_date must be on or after created_date",
+                field="update_date",
+            )
+        )
 
     if content_type == "blog":
         texts = {"title": title, "description": description, "body": parsed.body}

@@ -108,6 +108,9 @@ The `published` label remains the publication gate.
 `YYYY-MM-DD` string and be copied into the Issue body front matter. When
 omitted, the uploader MUST NOT fill it in; the content then counts as not
 revised ([Issue Content Contract section 6.6](./issue-content-v1.md#66-update_date)).
+When both dates are authored, the local check rejects an `update_date` earlier
+than `created_date`. When the creation date is omitted, compilation checks
+the update against the GitHub Issue's UTC creation date once it is available.
 
 ### 3.7 Markdown body
 

@@ -11,9 +11,11 @@ default description; the site renders the exported Markdown itself.
 from __future__ import annotations
 
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
 from html.parser import HTMLParser
 from operator import attrgetter
 from typing import NoReturn
@@ -21,6 +23,7 @@ from typing import NoReturn
 from .build_result import Diagnostic
 from .content_validation import (
     CONTENT_TYPES,
+    parse_authored_date,
     render_body,
     tag_key,
     validate_authored_content,
@@ -95,8 +98,8 @@ def compile_issues(
 ) -> IssueContent:
     """Compile Issues into entries.
 
-    A content error in one Issue skips that Issue; only problems with the
-    configured About selection are errors of the whole run.
+    A content error in one Issue skips that Issue. Duplicate Issue identities
+    and errors with the configured About selection stop the whole run.
     """
     return _Compiler(rules).compile(snapshots)
 
@@ -179,7 +182,10 @@ class _VisibleBodyText(HTMLParser):
         self._in_diagram = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "code" and "language-mermaid" in (dict(attrs).get("class") or ""):
+        if (
+            tag == "code"
+            and "language-mermaid" in (dict(attrs).get("class") or "").split()
+        ):
             self._in_diagram = True
         if tag in self._BREAKS:
             self.parts.append(" ")
@@ -206,22 +212,32 @@ class _SkipIssueError(Exception):
     """Stop compiling one Issue; its diagnostics are already recorded."""
 
 
-def _date(value: datetime) -> str:
-    return value.astimezone(UTC).date().isoformat()
-
-
-def _authored_date(value: object) -> str:
-    return datetime.strptime(str(value), "%Y-%m-%d").date().isoformat()
-
-
 class _Compiler:
     def __init__(self, rules: ContentRules) -> None:
         self._rules = rules
         self._diagnostics: list[Diagnostic] = []
         self._skipped: list[int] = []
         self._slugs: dict[str, int] = {}
+        # The renderer and sanitizer have fixed settings. Reuse their result
+        # for identical Markdown only within this compilation.
+        self._render_body = cache(render_body)
 
     def compile(self, snapshots: Sequence[IssueSnapshot]) -> IssueContent:
+        counts = Counter(snapshot.number for snapshot in snapshots)
+        duplicates = sorted(number for number, count in counts.items() if count > 1)
+        if duplicates:
+            return IssueContent(
+                diagnostics=tuple(
+                    _error(
+                        number,
+                        "ISSUE_NUMBER_DUPLICATE",
+                        "duplicate Issue number",
+                        "number",
+                    )
+                    for number in duplicates
+                )
+            )
+
         entries: dict[str, list[Entry]] = {"blog": [], "idea": [], "about": []}
         configured = self._rules.about_issue_number
         configured_seen = False
@@ -307,11 +323,18 @@ class _Compiler:
 
         parsed = self._parse(snapshot)
         tags = _tag_names(snapshot.labels)
+        default_created_date = snapshot.created_at.astimezone(UTC).date()
         self._check(
             snapshot,
-            validate_authored_content(snapshot.title, content_type, tags, parsed),
+            validate_authored_content(
+                snapshot.title,
+                content_type,
+                tags,
+                parsed,
+                default_created_date=default_created_date,
+            ),
         )
-        body_html, body_errors = render_body(parsed.body)
+        body_html, body_errors = self._render_body(parsed.body)
         self._check(snapshot, body_errors)
         if body_html is None:
             raise _SkipIssueError
@@ -321,23 +344,15 @@ class _Compiler:
             self._claim_slug(snapshot, slug)
         fields = parsed.fields
         created_date = (
-            _authored_date(fields["created_date"])
+            parse_authored_date(str(fields["created_date"]))
             if "created_date" in fields
-            else _date(snapshot.created_at)
+            else default_created_date
         )
-        if "update_date" in fields:
-            update_date = _authored_date(fields["update_date"])
-            if update_date < created_date:
-                self._fail(
-                    snapshot,
-                    "UPDATE_DATE_BEFORE_CREATED",
-                    f"update_date is before the creation date {created_date}",
-                    "update_date",
-                )
-        else:
-            # Not revised. GitHub's own time of change is ``updated_at``: it also
-            # moves on a comment or a label, so it is no revision date.
-            update_date = created_date
+        update_date = (
+            parse_authored_date(str(fields["update_date"]))
+            if "update_date" in fields
+            else created_date
+        )
         return Entry(
             issue_number=snapshot.number,
             type=content_type,
@@ -348,8 +363,8 @@ class _Compiler:
                 if "description" in fields
                 else _body_description(body_html)
             ),
-            created_date=created_date,
-            update_date=update_date,
+            created_date=created_date.isoformat(),
+            update_date=update_date.isoformat(),
             published_at=snapshot.created_at,
             updated_at=snapshot.updated_at,
             tags=tuple(tags),

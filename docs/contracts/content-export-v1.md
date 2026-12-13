@@ -27,6 +27,9 @@ of Issue Content v1. In particular:
   left out and reported, the rest is exported, and the CLI exits with status 2;
 - an error in the Config or in the About Issue that `about.issue_number`
   selects fails the export, and the previous export is left unchanged;
+- a batch containing the same Issue number more than once fails the export
+  with status 1, reports the duplicate numbers, and leaves the previous export
+  unchanged;
 - every content type is exported; a consumer without a place for Ideas
   ignores `ideas/`.
 
