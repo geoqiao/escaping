@@ -5,6 +5,27 @@ All notable changes to escaping are recorded here. The format follows
 [Semantic Versioning](https://semver.org/) (before 1.0, a minor version may
 break things).
 
+## [0.7.0] - Unreleased
+
+### Added
+
+- Choose `github.source: discussions` to export one Markdown file per
+  published Discussion. Filter by `github.categories`, select About with
+  `about.discussion_number` and replay a complete snapshot with
+  `--discussions-json`. [Content Export v2](docs/contracts/content-export-v2.md)
+  carries Discussion identity and category. Comment activity alone leaves
+  the revision timestamp unchanged.
+- Workflows receive `skipped-discussions` and links to the affected threads.
+  Failed or partial GitHub reads leave the previous export intact.
+
+### Compatibility
+
+- Existing configurations and explicit `source: issues` keep Content Export v1
+  and `skipped-issues`. Switch only after the site can read v2 and has
+  Discussion read access. Restore the previous Config and v1 reader to roll back.
+- PyGithub 2.5.0 or later is required for the public GraphQL requester.
+  No runtime dependency was added.
+
 ## [0.6.0] - 2026-10-07
 
 **`escaping` no longer builds a website. It writes your published Issues as
@@ -430,6 +451,7 @@ and 0.1 has no Action to pin.
 First release: Blog, Ideas, About, Projects, Tags, Atom, sitemap and search
 from GitHub Issues, with the Quiet Theme and the starter workflow.
 
+[0.7.0]: https://github.com/geoqiao/escaping/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/geoqiao/escaping/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/geoqiao/escaping/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/geoqiao/escaping/compare/v0.4.0...v0.5.0

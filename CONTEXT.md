@@ -8,8 +8,14 @@ This context describes how authored content becomes Markdown files for a site, w
 A GitHub Issue whose native fields, labels, and body conform to the current content contract; once created, it is the sole authoritative representation of that content.
 _Avoid_: Post issue, CMS record
 
+**Discussion Content**:
+A GitHub Discussion whose title, body, author and labels follow the shared
+content rules. A single export selects Issues (v1) or Discussions (v2).
+A Discussion category limits selection and its node ID identifies the
+category independently of its display name.
+
 **Issue Content Contract**:
-The single current agreement that defines how Issue Content represents identity, type, publication state, metadata, and body content.
+The source-specific agreement that defines how Issue Content represents identity, type, publication state, metadata, and body content.
 _Avoid_: Front matter format, Local Draft Contract
 
 **Local Draft Contract**:
@@ -29,7 +35,7 @@ Optional, read-only authoring assistance for a Local Draft; it is neither public
 _Avoid_: Publishing gate, Issue validator, upload command
 
 **Content Export**:
-The published Issue Content written as Markdown files and a manifest. It is the only output of `escaping`: it has no pages, addresses or look.
+The published Issue Content or Discussion Content written as Markdown files and a manifest. It is the only output of `escaping`: it has no pages, addresses or look.
 _Avoid_: Sync, backup, Markdown source, build
 
 **Content Export Contract**:
@@ -57,15 +63,15 @@ Published Issue Content whose own content is invalid. It is left out of one expo
 _Avoid_: Draft, unpublished Issue
 
 **Site Orchestrator**:
-The site-repository automation that prepares publishing labels, reacts to Issue events, runs the export at a pinned `escaping-site` version, and builds and deploys the Site. It changes version only when the site edits that pin.
+The site-repository automation that prepares publishing labels, reacts to Issue or Discussion events, runs the export at a pinned `escaping-site` version, and builds and deploys the Site. It changes version only when the site edits that pin.
 _Avoid_: escaping daemon, watcher
 
 **Published Content**:
-Issue Content from an allowed author that carries the `published` label and satisfies exactly one supported content-type profile.
+Issue Content or Discussion Content from an allowed author that carries the `published` label and satisfies exactly one supported content-type profile.
 _Avoid_: Open issue, closed issue
 
 **Content Type**:
-The single semantic role assigned to Issue Content, currently Blog, Idea, or About.
+The single semantic role assigned to published content, currently Blog, Idea, or About.
 _Avoid_: Category, tag
 
 **Blog Tag**:

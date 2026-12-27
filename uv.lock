@@ -396,7 +396,7 @@ wheels = [
 
 [[package]]
 name = "escaping-site"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "marko" },
@@ -422,7 +422,7 @@ requires-dist = [
     { name = "marko", specifier = ">=2.1.2" },
     { name = "nh3", specifier = "==0.3.7" },
     { name = "pydantic", specifier = ">=2.0.0" },
-    { name = "pygithub", specifier = ">=2.4.0" },
+    { name = "pygithub", specifier = ">=2.5.0" },
     { name = "pyyaml", specifier = ">=6.0.2" },
 ]
 

@@ -376,4 +376,14 @@ def test_an_export_can_be_committed_where_the_site_reads_it(site: Path) -> None:
         for path in content.rglob("*")
         if path.is_file()
     }
+    # Whole tree, including ownership marker and whitespace, on ebdc189.
+    assert (
+        _tree_hash(_tree(content))
+        == "b656d1ec7f6211ee24ab18840cee679e19bea4eb20bc161ddac1aabc9384fe95"
+    )
+    (site / "config.yaml").write_text(
+        _CONFIG.replace("github:", "github:\n  source: issues"), encoding="utf-8"
+    )
+    assert _export(site, issues, "--output", "src/content") == 2
+    assert _tree(content) == first
     assert [p.name for p in (site / "src").iterdir()] == ["content"]  # no leftovers

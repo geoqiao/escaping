@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR-0014 (one source per export)
 supersedes: ADR-0007, ADR-0008, ADR-0009, ADR-0010, ADR-0012
 amends: ADR-0001, ADR-0011
 ---

@@ -1,7 +1,7 @@
 """Command line: ``escaping-site export``.
 
 Exit status: 0 exported, 1 failed (nothing written), 2 exported but some
-Issues were skipped because of their own errors.
+posts were skipped because of their own errors.
 """
 
 from __future__ import annotations
@@ -14,11 +14,17 @@ from pathlib import Path
 from typing import Any
 
 from .build_result import BuildResult, Diagnostic
-from .config import ConfigError, read_content_overrides, security_from_config
+from .config import (
+    ConfigError,
+    GithubConfig,
+    read_content_overrides,
+    security_from_config,
+)
 from .content_export import DEFAULT_OUTPUT, ContentExporter
 from .content_inputs import resolve_content_settings
 from .issue_content import IssueSource
 from .models.issue_snapshot import IssueSnapshot
+from .services.discussions import read_discussions
 from .services.github_service import GitHubService, read_issues_json
 
 EXIT_OK = 0
@@ -37,17 +43,23 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="escaping-site",
-        description="Turn the published GitHub Issues of a repository into "
+        description="Turn the published GitHub Issues or Discussions of a repository into "
         "Markdown files for a site to render.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     export = commands.add_parser(
-        "export", help="write the published Issues as Markdown files"
+        "export", help="write the published posts as Markdown files"
     )
     export.add_argument(
         "--config", type=Path, default=Path("config.yaml"), help="Config file"
     )
-    export.add_argument(
+    snapshots = export.add_mutually_exclusive_group()
+    snapshots.add_argument(
+        "--discussions-json",
+        type=Path,
+        help="read a complete Discussions GraphQL snapshot instead of GitHub",
+    )
+    snapshots.add_argument(
         "--issues-json",
         type=Path,
         help="read Issues from this file instead of GitHub "
@@ -77,11 +89,16 @@ def _sources(
     """The GitHub client, when there is a token, and the Issues of --issues-json."""
     token_env = ns.token_env or security_from_config(overrides).token_env
     token = os.environ.get(token_env)
+    source = overrides.get("github", {}).get("source", "issues")
+    if ns.issues_json and source != "issues":
+        raise ValueError("--issues-json requires github.source issues")
+    if ns.discussions_json and source != "discussions":
+        raise ValueError("--discussions-json requires github.source discussions")
     snapshots = _read_issues(ns.issues_json)
-    if not token and snapshots is None:
+    if not token and snapshots is None and ns.discussions_json is None:
         raise ValueError(
             f"set the {token_env} environment variable to a GitHub token, "
-            "or pass --issues-json"
+            f"or pass --{source}-json"
         )
     return (GitHubService(token) if token else None), snapshots
 
@@ -107,11 +124,12 @@ def _export(ns: argparse.Namespace) -> int:
         report.fail([str(exc)])
         return EXIT_FAILED
     report.repo = settings.github.repo
+    report.source = settings.github.source
     result = ContentExporter(
         settings,
         config_root=config_path.parent,
         output=ns.output,
-        issues=_issue_source(github, settings.github.repo, snapshots),
+        issues=_content_source(github, settings.github, snapshots, ns.discussions_json),
     ).export()
     report.result(
         result,
@@ -123,22 +141,27 @@ def _export(ns: argparse.Namespace) -> int:
         return EXIT_FAILED
     report.outputs(
         output=str((config_path.parent / ns.output).resolve()),
-        skipped_issues=",".join(map(str, result.skipped_issues)),
+        **{f"skipped_{report.source}": ",".join(map(str, result.skipped))},
     )
-    return EXIT_SKIPPED if result.skipped_issues else EXIT_OK
+    return EXIT_SKIPPED if result.skipped else EXIT_OK
 
 
-def _issue_source(
+def _content_source(
     github: GitHubService | None,
-    repo: str,
+    config: GithubConfig,
     snapshots: list[IssueSnapshot] | None,
+    discussions_json: Path | None,
 ) -> IssueSource:
     if snapshots is not None:
         return lambda: snapshots
+    if discussions_json is not None:
+        return lambda: read_discussions(config, path=discussions_json)
     if github is None:
-        raise ValueError("a GitHub token or --issues-json is required")
+        raise ValueError("a GitHub token or snapshot is required")
     client = github
-    return lambda: client.fetch_issue_snapshots(client.get_repo(repo))
+    if config.source == "discussions":
+        return lambda: read_discussions(config, query=client.gh.requester.graphql_query)
+    return lambda: client.fetch_issue_snapshots(client.get_repo(config.repo))
 
 
 def _read_issues(path: Path | None) -> list[IssueSnapshot] | None:
@@ -153,9 +176,10 @@ class _Reporter:
         self.summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
         self.output_path = os.environ.get("GITHUB_OUTPUT")
         self.repo = ""
+        self.source = "issues"
 
     def outputs(self, **values: str) -> None:
-        """Step outputs for a workflow, such as the Issues that were skipped."""
+        """Step outputs for a workflow, including the skipped post numbers."""
         if not self.output_path:
             return
         if any("\n" in value or "\r" in value for value in values.values()):
@@ -192,9 +216,11 @@ class _Reporter:
                     f"{_escape(diagnostic.message, False)}"
                 )
         headline = done if result.success else failed
-        if result.success and result.skipped_issues:
-            numbers = ", ".join(f"#{n}" for n in result.skipped_issues)
-            headline += f" Skipped Issues {numbers}; fix the errors above."
+        if result.success and result.skipped:
+            numbers = ", ".join(f"#{n}" for n in result.skipped)
+            headline += (
+                f" Skipped {self.source.title()} {numbers}; fix the errors above."
+            )
         print(headline, file=sys.stderr)
         if self.summary_path:
             self._write_summary(headline, diagnostics)
@@ -202,13 +228,16 @@ class _Reporter:
     def _write_summary(self, headline: str, diagnostics: Sequence[Diagnostic]) -> None:
         lines = ["## escaping", "", headline, ""]
         if diagnostics:
-            lines += ["| | Issue | Problem |", "| --- | --- | --- |"]
+            lines += [
+                f"| | {self.source[:-1].title()} | Problem |",
+                "| --- | --- | --- |",
+            ]
             for d in diagnostics[:100]:
                 mark = "❌" if d.severity == "error" else "⚠️"
                 issue = (
-                    f"[#{d.issue_number}](https://github.com/{self.repo}/issues/"
-                    f"{d.issue_number})"
-                    if d.issue_number is not None and self.repo
+                    f"[#{d.number}](https://github.com/{self.repo}/{self.source}/"
+                    f"{d.number})"
+                    if d.number is not None and self.repo
                     else ""
                 )
                 message = d.message.replace("|", "\\|").replace("\n", " ")

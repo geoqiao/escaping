@@ -165,7 +165,9 @@ def test_snapshots_copy_the_issue_without_a_detail_request() -> None:
     raw_missing = dict(
         base_raw, number=42, url="https://api.github.com/repos/o/r/issues/42"
     )
-    snap_missing = _to_issue_snapshot(PyGithubIssue(requester, {}, raw_missing))
+    snap_missing = _to_issue_snapshot(
+        PyGithubIssue(requester, {}, raw_missing, completed=False)
+    )
     requester.requestJsonAndCheck.assert_not_called()
     assert snap_missing == IssueSnapshot(
         number=42,
@@ -186,7 +188,7 @@ def test_snapshots_copy_the_issue_without_a_detail_request() -> None:
         "diff_url": "https://github.com/o/r/pull/7.diff",
         "patch_url": "https://github.com/o/r/pull/7.patch",
     }
-    snap_pr = _to_issue_snapshot(PyGithubIssue(requester, {}, raw_pr))
+    snap_pr = _to_issue_snapshot(PyGithubIssue(requester, {}, raw_pr, completed=False))
     requester.requestJsonAndCheck.assert_not_called()
     assert snap_pr.is_pull_request is True
     assert snap_pr.number == 7

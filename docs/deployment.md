@@ -22,6 +22,13 @@ because that name belongs to an unrelated PyPI project. The command was
 
 ## Running the export in a workflow
 
+The examples below use Issues. For [Discussions](contracts/content-export-v2.md),
+enable Discussions, choose `github.source: discussions`, grant
+`discussions: read` alongside `contents: read` and use the `discussion`
+event for publication, label and content changes. Read `skipped-discussions`
+in place of `skipped-issues` and check that the site accepts v2.
+Comment events are unnecessary for the export.
+
 ```yaml
 - uses: astral-sh/setup-uv@<full commit SHA>
 - name: Export the content
