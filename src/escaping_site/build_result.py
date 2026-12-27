@@ -2,7 +2,7 @@
 
 Core build code returns ``BuildResult`` rather than calling ``sys.exit``.
 Only ``run_cli()`` maps final failure to process exit status.  Diagnostics
-carry stable codes, severity, optional Issue number, and field so that the
+carry stable codes, severity, optional post number, and field so that the
 caller can report all errors in one run.
 """
 
@@ -23,15 +23,20 @@ class Diagnostic:
             replacement; warnings do not.
         code: Stable machine-readable code (e.g. ``"FETCH_FAILED"``).
         message: Human-readable description.
-        issue_number: GitHub Issue number when applicable.
+        number: GitHub Issue or Discussion number when applicable.
         field: Field name when applicable.
     """
 
     severity: str
     code: str
     message: str
-    issue_number: int | None = None
+    number: int | None = None
     field: str | None = None
+
+    @property
+    def issue_number(self) -> int | None:
+        """Compatibility for v1 callers."""
+        return self.number
 
     def __post_init__(self) -> None:
         if self.severity not in ALLOWED_SEVERITIES:
@@ -49,10 +54,15 @@ class BuildResult:
         success: Whether the build completed and output was published.
         diagnostics: Tuple of diagnostic messages accumulated during the
             build.  Empty when the build succeeds without warnings.
-        skipped_issues: Issues left out because of their own content errors;
+        skipped: Posts left out because of their own content errors;
             the rest of the site was still published.
     """
 
     success: bool
     diagnostics: tuple[Diagnostic, ...] = ()
-    skipped_issues: tuple[int, ...] = ()
+    skipped: tuple[int, ...] = ()
+
+    @property
+    def skipped_issues(self) -> tuple[int, ...]:
+        """Compatibility for v1 callers."""
+        return self.skipped

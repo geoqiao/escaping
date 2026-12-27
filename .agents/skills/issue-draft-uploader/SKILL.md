@@ -62,6 +62,11 @@ attachment preparation never grants commit, push, Issue editing or deploy author
    redirect, rename or transfer returns a different identity, stop before any
    label/Issue write and obtain fresh user confirmation of the target. A failure
    does not authorize creating a replacement repository or switching targets.
+   Check the target site's effective `github.source` in its Config before
+   creating any labels or Issues. An omitted source defaults to `issues`.
+   For `source: discussions`, stop and explain that this uploader only creates
+   Issues. For such a target, do not run `gh issue create` or switch methods.
+   If the target source cannot be determined, clarify it before writing.
 6. List existing labels in that repository (paginate when necessary). Create only
    absent labels from the validated payload: type labels color `D4C5F9`, tag labels
    color `C2E0C6`; when publishing is authorized, also `published` (color

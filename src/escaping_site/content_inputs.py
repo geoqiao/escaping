@@ -1,4 +1,4 @@
-"""Fill in what the Config leaves out, before any Issue is read."""
+"""Fill in what the Config leaves out, before any posts are read."""
 
 from __future__ import annotations
 

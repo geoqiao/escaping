@@ -67,6 +67,43 @@ def test_config_problems_name_the_field_and_the_fix(data: object, problem: str) 
     assert any(problem in line for line in _problems(data)), _problems(data)
 
 
+@pytest.mark.parametrize(
+    ("github", "about", "field"),
+    [
+        ({"source": "ghp_SECRET"}, {}, "github.source"),
+        ({"categories": ["ghp_SECRET"]}, {}, "github.categories"),
+        ({"source": "discussions", "categories": []}, {}, "github.categories"),
+        ({"source": "discussions", "categories": [" "]}, {}, "github.categories"),
+        ({}, {"discussion_number": 1}, "about.discussion_number"),
+        ({"source": "discussions"}, {"issue_number": 1}, "about.issue_number"),
+        (
+            {"source": "discussions"},
+            {"discussion_number": True},
+            "about.discussion_number",
+        ),
+        (
+            {"source": "discussions"},
+            {"discussion_number": 0},
+            "about.discussion_number",
+        ),
+        (
+            {"source": "discussions"},
+            {"issue_number": 1, "discussion_number": 2},
+            "about.issue_number",
+        ),
+    ],
+)
+def test_source_is_checked_before_owner_lookup(
+    github: dict, about: dict, field: str
+) -> None:
+    with pytest.raises(ConfigError) as error:
+        resolve_content_settings(
+            {"github": {"repo": "alice/site", **github}, "about": about},
+            github_service=_NoNetwork(),
+        )
+    assert field in str(error.value) and "ghp_SECRET" not in str(error.value)
+
+
 def test_sections_of_the_site_are_neither_read_nor_checked() -> None:
     validate_content_overrides(
         {**_BASE, "site": {"titel": 1}, "pages": None, "my_frontend": ["anything"]}

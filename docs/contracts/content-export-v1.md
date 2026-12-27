@@ -1,6 +1,7 @@
 # Content Export Contract v1
 
-Status: **Accepted**
+Status: **Accepted** for `github.source: issues` (the default).
+For Discussions see [Content Export v2](content-export-v2.md).
 
 ## 1. Purpose and scope
 
@@ -189,6 +190,7 @@ The export reads three sections of the Config and checks only those:
 
 | Field | Default |
 |---|---|
+| `github.source` | `issues` for v1. Only v2 accepts `github.categories` and `about.discussion_number` |
 | `github.repo` | `--repo`; on GitHub Actions, the repository of the workflow |
 | `github.allowed_authors` | The owner of a personal repository, read from GitHub with the token |
 | `about.issue_number` | The oldest published About Issue |

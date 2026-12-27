@@ -1,8 +1,8 @@
-"""Content Export: published Issue Content as Markdown files.
+"""Content Export: published Issues or Discussions as Markdown files.
 
 The only output of escaping. Selection, defaults and content rules are those
 of ``issue_content``. Nothing here knows a site: no address, page or look. The
-files and their fields are defined in docs/contracts/content-export-v1.md.
+files and their fields are defined in the Content Export v1 and v2 contracts.
 
 The directory is replaced as a whole, through staging and an ownership check.
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 import yaml
 
 from .build_result import BuildResult, Diagnostic
-from .config import ContentSettings
+from .config import ContentSettings, Source
 from .content_validation import tag_key
 from .issue_content import (
     ContentRules,
@@ -28,6 +28,7 @@ from .issue_content import (
 )
 from .output_safety import OutputContainmentError
 from .output_staging import OutputStagingError, OutputStagingService
+from .services.discussions import DiscussionReadError
 
 #: Version of the exported files; a consumer checks it in ``manifest.json``.
 EXPORT_VERSION = 1
@@ -38,7 +39,7 @@ _LINE_ENDING = re.compile(r"\r\n?")
 
 
 class ContentExporter:
-    """Check the directory -> fetch Issues -> compile -> write -> publish."""
+    """Check the directory -> fetch posts -> compile -> write -> publish."""
 
     def __init__(
         self,
@@ -64,11 +65,13 @@ class ContentExporter:
 
         try:
             snapshots = self.issues()
+        except DiscussionReadError as exc:
+            return _failed("FETCH_FAILED", str(exc))
         except Exception as exc:
             # Never show the exception text: client errors may echo request data.
             return _failed(
                 "FETCH_FAILED",
-                "could not read the Issues of the content repository "
+                f"could not read the {self.settings.github.source.title()} of the content repository "
                 f"({type(exc).__name__}); check the token and repository",
             )
 
@@ -76,6 +79,8 @@ class ContentExporter:
             ContentRules(
                 allowed_authors=tuple(self.settings.github.allowed_authors),
                 about_issue_number=self.settings.about.issue_number,
+                about_discussion_number=self.settings.about.discussion_number,
+                source=self.settings.github.source,
             ),
             snapshots,
         )
@@ -86,7 +91,12 @@ class ContentExporter:
         staging_dir: Path | None = None
         try:
             staging_dir = staging.create_staging_directory()
-            write_export(staging_dir, content, self.settings.github.repo)
+            write_export(
+                staging_dir,
+                content,
+                self.settings.github.repo,
+                self.settings.github.source,
+            )
             diagnostics.extend(staging.publish(staging_dir))
             return BuildResult(True, tuple(diagnostics), content.skipped)
         except OutputStagingError as exc:
@@ -101,59 +111,61 @@ class ContentExporter:
             return BuildResult(False, tuple(diagnostics))
 
 
-def write_export(directory: Path, content: IssueContent, repository: str) -> None:
+def write_export(
+    directory: Path, content: IssueContent, repository: str, source: Source = "issues"
+) -> None:
     """Write one Markdown file per page and the manifest into ``directory``."""
+    discussions = source == "discussions"
+
+    def record(page: Entry, path: str) -> dict[str, object]:
+        metadata = _metadata(page)
+        _write(directory, path, page, metadata)
+        if discussions:
+            return {**metadata, "path": path}
+        item: dict[str, object] = {"issue_number": page.number}
+        if page.type == "blog":
+            item["slug"] = page.slug
+        return {**item, "path": path}
+
     manifest: dict[str, object] = {
-        "export_version": EXPORT_VERSION,
+        "export_version": 2 if discussions else EXPORT_VERSION,
+        **({"source": source} if discussions else {}),
         "repository": repository,
-        "blog": [
-            {
-                "issue_number": post.issue_number,
-                "slug": post.slug,
-                "path": _write(directory, f"blog/{post.slug}.md", post),
-            }
-            for post in content.blogs
-        ],
-        "ideas": [
-            {
-                "issue_number": idea.issue_number,
-                "path": _write(directory, f"ideas/{idea.issue_number}.md", idea),
-            }
-            for idea in content.ideas
-        ],
-        "about": (
-            {
-                "issue_number": content.about.issue_number,
-                "path": _write(directory, "about.md", content.about),
-            }
-            if content.about
-            else None
-        ),
-        "skipped_issues": list(content.skipped),
+        "blog": [record(post, f"blog/{post.slug}.md") for post in content.blogs],
+        "ideas": [record(idea, f"ideas/{idea.number}.md") for idea in content.ideas],
+        "about": record(content.about, "about.md") if content.about else None,
+        f"skipped_{source}": list(content.skipped),
     }
     (directory / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
 
-def _write(directory: Path, path: str, page: Entry) -> str:
+def _write(
+    directory: Path, path: str, page: Entry, metadata: dict[str, object]
+) -> None:
     head = yaml.safe_dump(
-        _metadata(page), allow_unicode=True, sort_keys=False, width=float("inf")
+        metadata, allow_unicode=True, sort_keys=False, width=float("inf")
     )
     body = _LINE_ENDING.sub("\n", page.body_markdown).strip("\n")
     target = directory / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(f"---\n{head}---\n\n{body}\n", encoding="utf-8", newline="\n")
-    return path
 
 
 def _metadata(page: Entry) -> dict[str, object]:
     """Front matter of one exported file, every value resolved."""
-    data: dict[str, object] = {
-        "issue_number": page.issue_number,
-        "type": page.type,
-        "title": page.title,
-    }
+    data: dict[str, object]
+    if page.discussion is None:
+        data = {"issue_number": page.number}
+    else:
+        data = {
+            "discussion_id": page.discussion.node_id,
+            "discussion_number": page.number,
+            "discussion_url": page.discussion.url,
+            "category": page.discussion.category,
+        }
+    data |= {"type": page.type, "title": page.title}
     if page.type == "blog":
         data["slug"] = page.slug
     data["description"] = page.description

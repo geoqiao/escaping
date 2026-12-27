@@ -30,6 +30,7 @@
 | 导出的 Markdown、manifest、导出目录、逐字节确定 | Content Export（`test_content_export.py`） |
 | 导出失败保留旧文件、目录归属标记、路径范围 | output staging / safety（`test_output_staging.py`、`test_output_safety.py`） |
 | GitHub API 对象隔离、重试、`--issues-json` 读取 | GitHub adapter（`test_issue_ingestion.py`） |
+| Discussion 的 GraphQL 分页、快照、来源匹配、v2 文件和错误保留旧导出 | `test_discussions.py` |
 | 命令、退出码、Actions 注解/summary/outputs、Token 不外泄 | CLI（`test_cli.py`） |
 | 发布到 PyPI 的 workflow | delivery（`test_delivery.py`） |
 | wheel 内容与安装后的 `escaping-site` | package consumer（`test_package_consumer.py`：从 git 文件快照构建 wheel） |

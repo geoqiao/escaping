@@ -51,9 +51,27 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+Source = Literal["issues", "discussions"]
+
+
 class GithubConfig(_Strict):
+    source: Source = "issues"
+    categories: list[str] | None = Field(default=None, min_length=1)
     repo: str
     allowed_authors: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def categories_require_discussions(self) -> Self:
+        if self.source == "issues" and self.categories is not None:
+            raise ValueError("github.categories requires github.source discussions")
+        return self
+
+    @field_validator("categories")
+    @classmethod
+    def validate_categories(cls, values: list[str] | None) -> list[str] | None:
+        if values is not None and any(not value.strip() for value in values):
+            raise ValueError("categories must not contain blank entries")
+        return values
 
     @field_validator("repo")
     @classmethod
@@ -100,6 +118,7 @@ class RepositoryIdentity(BaseModel):
 
 
 class AboutConfig(_Strict):
+    discussion_number: StrictInt | None = Field(default=None, gt=0)
     issue_number: StrictInt | None = Field(default=None, gt=0)
 
 
@@ -120,7 +139,7 @@ class SecurityConfig(_Strict):
 
 
 class ContentSettings(BaseModel):
-    """The sections that decide which Issues are published.
+    """The sections that decide which posts are published.
 
     ``escaping-site export`` reads only these. Every other section belongs to
     whatever builds the site, so it is neither read nor checked here.
@@ -132,17 +151,27 @@ class ContentSettings(BaseModel):
     about: AboutConfig = Field(default_factory=AboutConfig)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
 
+    @model_validator(mode="after")
+    def check_source(self) -> Self:
+        if (
+            self.about.issue_number is not None
+            and self.about.discussion_number is not None
+        ):
+            raise ValueError(
+                "about.issue_number and about.discussion_number are mutually exclusive"
+            )
+        if self.github.source == "issues":
+            if self.about.discussion_number is not None:
+                raise ValueError(
+                    "about.discussion_number requires github.source discussions"
+                )
+        elif self.about.issue_number is not None:
+            raise ValueError("about.issue_number requires github.source issues")
+        return self
+
 
 #: The sections of ``ContentSettings``.
 CONTENT_SECTIONS = ("github", "about", "security")
-
-
-# Only these can be supplied later by resolve_content_settings.
-_RESOLVABLE_MISSING = {
-    ("github",),
-    ("github", "repo"),
-    ("github", "allowed_authors"),
-}
 
 
 def read_content_overrides(path: Path) -> dict[str, Any]:
@@ -194,18 +223,21 @@ def validate_content_overrides(data: object) -> None:
     ]
     if problems:
         raise ConfigError(problems)
+    # Validate cross-section rules before any owner lookup. Fill only the
+    # validation copy with valid placeholders for the two resolvable fields.
+    github = content.get("github", {})
+    if isinstance(github, dict):
+        content["github"] = {
+            "repo": "owner/repo",
+            "allowed_authors": ["owner"],
+            **github,
+        }
     try:
         ContentSettings.model_validate(content)
     except ValidationError as exc:
-        errors = [
-            error
-            for error in exc.errors()
-            if error["type"] != "missing" or error["loc"] not in _RESOLVABLE_MISSING
-        ]
-        if errors:
-            raise ConfigError(
-                describe_validation_errors(errors, ContentSettings)
-            ) from None
+        raise ConfigError(
+            describe_validation_errors(exc.errors(), ContentSettings)
+        ) from None
 
 
 def _null_locations(value: object, loc: tuple[str | int, ...]) -> list[tuple]:

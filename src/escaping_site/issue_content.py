@@ -1,8 +1,8 @@
-"""Issue Content: what the Issues of a repository publish, before any site.
+"""Shared content rules for GitHub Issues and Discussions.
 
 Selection, the About choice, content rules and defaults of Issue Content v1.
 ``escaping-site export`` writes each entry as a Markdown file. Nothing in this
-module knows a URL, a page or a look.
+module determines site URLs, pages or appearance.
 
 A body is rendered and sanitized here only to judge it and to derive the
 default description; the site renders the exported Markdown itself.
@@ -21,6 +21,7 @@ from operator import attrgetter
 from typing import NoReturn
 
 from .build_result import Diagnostic
+from .config import Source
 from .content_validation import (
     CONTENT_TYPES,
     parse_authored_date,
@@ -28,29 +29,40 @@ from .content_validation import (
     tag_key,
     validate_authored_content,
 )
-from .models.issue_snapshot import IssueSnapshot
+from .models.issue_snapshot import ContentSnapshot, DiscussionIdentity
 from .utils.frontmatter import FrontMatterError, ParsedFrontMatter, parse_front_matter
 
-IssueSource = Callable[[], Sequence[IssueSnapshot]]
+IssueSource = Callable[[], Sequence[ContentSnapshot]]
 
 
 @dataclass(frozen=True)
 class ContentRules:
-    """Who may publish and which Issue is About."""
+    """Who may publish and which post is About."""
 
     allowed_authors: tuple[str, ...]
     about_issue_number: int | None = None
+    source: Source = "issues"
+    about_discussion_number: int | None = None
+
+    @property
+    def about_number(self) -> int | None:
+        return (
+            self.about_discussion_number
+            if self.source == "discussions"
+            else self.about_issue_number
+        )
 
 
 @dataclass(frozen=True)
 class Entry:
-    """One published Issue, every value resolved.
+    """One published post, every value resolved.
 
     ``slug`` is empty unless ``type`` is ``blog``. ``body_html`` is sanitized,
     with links as the author wrote them.
     """
 
-    issue_number: int
+    number: int
+    discussion: DiscussionIdentity | None
     type: str
     title: str
     slug: str
@@ -62,6 +74,11 @@ class Entry:
     tags: tuple[str, ...]
     body_markdown: str
     body_html: str
+
+    @property
+    def issue_number(self) -> int:
+        """Compatibility for v1 callers."""
+        return self.number
 
 
 @dataclass(frozen=True)
@@ -81,24 +98,22 @@ class IssueContent:
     def has_errors(self) -> bool:
         """Errors that stop publication; a Skipped Issue's errors do not."""
         return any(
-            d.severity == "error" and d.issue_number not in self.skipped
+            d.severity == "error" and d.number not in self.skipped
             for d in self.diagnostics
         )
 
 
 def newest_first[T](items: Sequence[T]) -> tuple[T, ...]:
     # At the same time, the higher Issue number is the newer.
-    return tuple(
-        sorted(items, key=attrgetter("published_at", "issue_number"), reverse=True)
-    )
+    return tuple(sorted(items, key=attrgetter("published_at", "number"), reverse=True))
 
 
 def compile_issues(
-    rules: ContentRules, snapshots: Sequence[IssueSnapshot]
+    rules: ContentRules, snapshots: Sequence[ContentSnapshot]
 ) -> IssueContent:
-    """Compile Issues into entries.
+    """Compile posts into entries.
 
-    A content error in one Issue skips that Issue. Duplicate Issue identities
+    A content error in one post skips that post. Duplicate identities
     and errors with the configured About selection stop the whole run.
     """
     return _Compiler(rules).compile(snapshots)
@@ -215,6 +230,8 @@ class _SkipIssueError(Exception):
 class _Compiler:
     def __init__(self, rules: ContentRules) -> None:
         self._rules = rules
+        self._kind = "Discussion" if rules.source == "discussions" else "Issue"
+        self._about_field = f"about.{self._kind.lower()}_number"
         self._diagnostics: list[Diagnostic] = []
         self._skipped: list[int] = []
         self._slugs: dict[str, int] = {}
@@ -222,16 +239,27 @@ class _Compiler:
         # for identical Markdown only within this compilation.
         self._render_body = cache(render_body)
 
-    def compile(self, snapshots: Sequence[IssueSnapshot]) -> IssueContent:
+    def compile(self, snapshots: Sequence[ContentSnapshot]) -> IssueContent:
+        discussions = self._rules.source == "discussions"
+        if any((s.discussion is not None) != discussions for s in snapshots):
+            return IssueContent(
+                diagnostics=(
+                    Diagnostic(
+                        "error",
+                        "SOURCE_MISMATCH",
+                        "snapshot does not match github.source",
+                    ),
+                )
+            )
         counts = Counter(snapshot.number for snapshot in snapshots)
         duplicates = sorted(number for number, count in counts.items() if count > 1)
         if duplicates:
             return IssueContent(
                 diagnostics=tuple(
-                    _error(
+                    self._error(
                         number,
-                        "ISSUE_NUMBER_DUPLICATE",
-                        "duplicate Issue number",
+                        f"{self._kind.upper()}_NUMBER_DUPLICATE",
+                        f"duplicate {self._kind} number",
                         "number",
                     )
                     for number in duplicates
@@ -239,7 +267,7 @@ class _Compiler:
             )
 
         entries: dict[str, list[Entry]] = {"blog": [], "idea": [], "about": []}
-        configured = self._rules.about_issue_number
+        configured = self._rules.about_number
         configured_seen = False
 
         # Oldest first, so an earlier Issue keeps a contested slug or About role.
@@ -260,23 +288,23 @@ class _Compiler:
                 Diagnostic(
                     "error",
                     "ABOUT_MISSING",
-                    f"about.issue_number #{configured} was not found",
+                    f"{self._about_field} #{configured} was not found",
                     configured,
-                    "about.issue_number",
+                    self._about_field,
                 )
             )
         abouts = entries["about"]
         for extra in abouts[1:]:
             self._diagnostics.append(
-                _error(
-                    extra.issue_number,
+                self._error(
+                    extra.number,
                     "ABOUT_DUPLICATE",
-                    f"another About Issue (#{abouts[0].issue_number}) is already "
-                    "published; set about.issue_number to choose one",
+                    f"another About {self._kind} (#{abouts[0].number}) is already "
+                    f"published; set {self._about_field} to choose one",
                     "labels",
                 )
             )
-            self._skipped.append(extra.issue_number)
+            self._skipped.append(extra.number)
 
         return IssueContent(
             blogs=newest_first(entries["blog"]),
@@ -286,7 +314,9 @@ class _Compiler:
             skipped=tuple(sorted(self._skipped)),
         )
 
-    def _compile_one(self, snapshot: IssueSnapshot, *, is_about: bool) -> Entry | None:
+    def _compile_one(
+        self, snapshot: ContentSnapshot, *, is_about: bool
+    ) -> Entry | None:
         if snapshot.is_pull_request:
             if is_about:
                 self._fail(snapshot, "ABOUT_IS_PULL_REQUEST", "is a Pull Request")
@@ -298,7 +328,7 @@ class _Compiler:
                 Diagnostic(
                     "warning",
                     "UNAUTHORIZED_AUTHOR",
-                    f"Issue #{snapshot.number}: author is not in allowed_authors",
+                    f"{self._kind} #{snapshot.number}: author is not in allowed_authors",
                     snapshot.number,
                     "author",
                 )
@@ -313,12 +343,12 @@ class _Compiler:
         if is_about and content_type != "about":
             self._fail(snapshot, "ABOUT_TYPE_INVALID", "must use the type:about label")
         if not is_about and content_type == "about":
-            configured = self._rules.about_issue_number
+            configured = self._rules.about_number
             if configured is not None:
                 self._fail(
                     snapshot,
                     "ABOUT_NOT_SELECTED",
-                    f"is type:about but about.issue_number selects #{configured}",
+                    f"is type:about but {self._about_field} selects #{configured}",
                 )
 
         parsed = self._parse(snapshot)
@@ -354,7 +384,8 @@ class _Compiler:
             else created_date
         )
         return Entry(
-            issue_number=snapshot.number,
+            number=snapshot.number,
+            discussion=snapshot.discussion,
             type=content_type,
             title=snapshot.title,
             slug=slug,
@@ -372,7 +403,7 @@ class _Compiler:
             body_html=body_html,
         )
 
-    def _content_type(self, snapshot: IssueSnapshot) -> str:
+    def _content_type(self, snapshot: ContentSnapshot) -> str:
         values = _label_values(snapshot.labels, "type:")
         unknown = [value for value in values if value not in CONTENT_TYPES]
         if unknown:
@@ -393,7 +424,7 @@ class _Compiler:
             )
         return values[0]
 
-    def _parse(self, snapshot: IssueSnapshot) -> ParsedFrontMatter:
+    def _parse(self, snapshot: ContentSnapshot) -> ParsedFrontMatter:
         try:
             parsed = parse_front_matter(snapshot.body)
         except FrontMatterError as exc:
@@ -412,33 +443,33 @@ class _Compiler:
         )
         return parsed
 
-    def _claim_slug(self, snapshot: IssueSnapshot, slug: str) -> None:
+    def _claim_slug(self, snapshot: ContentSnapshot, slug: str) -> None:
         owner = self._slugs.setdefault(slug, snapshot.number)
         if owner != snapshot.number:
             self._fail(
                 snapshot,
                 "SLUG_DUPLICATE",
-                f"slug {slug!r} is already used by Issue #{owner}",
+                f"slug {slug!r} is already used by {self._kind} #{owner}",
                 "slug",
             )
 
-    def _check(self, snapshot: IssueSnapshot, errors: Sequence[Diagnostic]) -> None:
+    def _check(self, snapshot: ContentSnapshot, errors: Sequence[Diagnostic]) -> None:
         if not errors:
             return
         for error in errors:
             self._diagnostics.append(
-                _error(snapshot.number, error.code, error.message, error.field)
+                self._error(snapshot.number, error.code, error.message, error.field)
             )
         raise _SkipIssueError
 
     def _fail(
         self,
-        snapshot: IssueSnapshot,
+        snapshot: ContentSnapshot,
         code: str,
         message: str,
         field: str | None = None,
     ) -> NoReturn:
-        self._diagnostics.append(_error(snapshot.number, code, message, field))
+        self._diagnostics.append(self._error(snapshot.number, code, message, field))
         raise _SkipIssueError
 
     def _allowed(self, author: str) -> bool:
@@ -451,8 +482,20 @@ class _Compiler:
     def _published(labels: tuple[str, ...]) -> bool:
         return any(_normalize(label) == "published" for label in labels)
 
-
-def _error(
-    number: int, code: str, message: str, field: str | None = None
-) -> Diagnostic:
-    return Diagnostic("error", code, f"Issue #{number}: {message}", number, field)
+    def _error(
+        self, number: int, code: str, message: str, field: str | None = None
+    ) -> Diagnostic:
+        # Keep v1 diagnostics stable. Parser errors and label diagnostics
+        # can include authored values, so use safe descriptions for v2.
+        if self._rules.source == "discussions":
+            message = {
+                "FRONT_MATTER_INVALID_YAML": "invalid YAML in front matter",
+                "FRONT_MATTER_DUPLICATE_KEY": "duplicate key in front matter",
+                "FRONT_MATTER_UNKNOWN_FIELD": "unknown front matter field",
+                "TAG_INVALID": "invalid tag, use letters, digits, spaces or hyphens (at most 50 characters)",
+                "TYPE_LABEL_UNKNOWN": "unknown type label (use type:blog, type:idea or type:about)",
+                "SLUG_DUPLICATE": "another Discussion already uses this slug",
+            }.get(code, message)
+        return Diagnostic(
+            "error", code, f"{self._kind} #{number}: {message}", number, field
+        )

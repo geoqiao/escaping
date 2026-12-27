@@ -4,7 +4,7 @@
 
 # escaping
 
-**Write in GitHub Issues. Get clean Markdown files for any site builder.**
+**Write in GitHub Issues or Discussions. Get clean Markdown files for any site builder.**
 
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![GitHub Issues](https://img.shields.io/badge/Content-GitHub_Issues-181717?logo=github)](https://docs.github.com/issues)
@@ -16,11 +16,11 @@
 
 ## What escaping does
 
-`escaping` does one thing: it writes the published Issues of a repository as Markdown files.
+`escaping` does one thing: it writes the published Issues or Discussions of a repository as Markdown files.
 
 | Layer | Who owns it | Defined by |
 | --- | --- | --- |
-| Content | You write Issues and publish them with labels | [Issue Content v1](https://github.com/geoqiao/escaping/blob/main/docs/contracts/issue-content-v1.md) |
+| Content | You write Issues or Discussions and publish them with labels | [Issue Content v1](https://github.com/geoqiao/escaping/blob/main/docs/contracts/issue-content-v1.md) |
 | Export | `escaping-site export` selects, checks and resolves every value, then writes files | [Content Export v1](https://github.com/geoqiao/escaping/blob/main/docs/contracts/content-export-v1.md) |
 | Site | The site code that reads those files: the theme | The site |
 | Hosting | GitHub Pages, Cloudflare or any static host | The site |
@@ -37,13 +37,37 @@ Follow the template's README.
 **Write your own theme.** Any site builder that reads Markdown works. Run this in a workflow:
 
 ```bash
-uvx escaping-site@0.6.0 export --config config.yaml --output src/content
+uvx escaping-site@0.7.0 export --config config.yaml --output src/content
 ```
 
 Then let your site read `src/content`. See [Content Export v1](https://github.com/geoqiao/escaping/blob/main/docs/contracts/content-export-v1.md)
 for the files and [Deployment](https://github.com/geoqiao/escaping/blob/main/docs/deployment.md) for the workflow.
 
-## Writing
+## Using GitHub Discussions
+
+The default `github.source: issues` keeps v1 files and existing template
+workflows. Once your site reads [Content Export v2](https://github.com/geoqiao/escaping/blob/main/docs/contracts/content-export-v2.md),
+you can switch the whole export to Discussions.
+
+```yaml
+github:
+  repo: alice/site
+  source: discussions
+  allowed_authors: [alice]
+  categories: [Blog, Pages]
+about:
+  discussion_number: 42
+```
+
+Each export reads one source. Select categories by name, slug or node ID,
+or omit the list for all categories. Remove `about.issue_number` and use
+the actual Discussion number for the optional About selection. Give the
+workflow `discussions: read` and check `skipped-discussions`. Each entry
+includes the Discussion ID, number, URL and category. Idea filenames use
+`discussion_number`. Replies alone leave revision times unchanged. For
+offline use, pass a complete snapshot with `--discussions-json`.
+
+## Writing with the default Issues source
 
 | Action | Result |
 | --- | --- |
