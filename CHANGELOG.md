@@ -5,7 +5,13 @@ All notable changes to escaping are recorded here. The format follows
 [Semantic Versioning](https://semver.org/) (before 1.0, a minor version may
 break things).
 
-## [0.7.0] - Unreleased
+## [0.7.1] - 2026-12-29
+
+### Fixed
+
+- Add the author website to PyPI project links and the README footer.
+
+## [0.7.0] - 2026-12-27
 
 ### Added
 
