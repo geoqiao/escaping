@@ -29,6 +29,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/geoqiao/escaping"
+"Author Website" = "https://geoqiao.me"
 Changelog = "https://github.com/geoqiao/escaping/blob/main/CHANGELOG.md"
 Issues = "https://github.com/geoqiao/escaping/issues"
 

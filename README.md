@@ -121,4 +121,4 @@ security:
 
 ## License
 
-[MIT](https://github.com/geoqiao/escaping/blob/main/LICENSE) © geoqiao
+[MIT](https://github.com/geoqiao/escaping/blob/main/LICENSE) © [geoqiao](https://geoqiao.me)
