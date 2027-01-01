@@ -6,6 +6,8 @@
 
 ## 产品与边界
 
+自 2026-11-21 起，`escaping` 处于最小维护状态。维护范围围绕现有导出契约、严重缺陷和必要兼容修复。
+
 `escaping` 只做一件事：把一个仓库里已发布的 GitHub Issue 或 Discussion 写成 Markdown 文件和一份
 manifest（`escaping-site export`）。
 

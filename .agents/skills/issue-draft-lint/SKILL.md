@@ -21,11 +21,13 @@ If the path is missing or ambiguous, ask. Read
 
 ## Deterministic check
 
-Use an environment containing the reviewed `escaping-site` package, then run:
+From the `escaping` repository root, run the reviewed package through its locked `uv` environment:
 
 ```text
-python -m escaping_site.local_draft <draft-path>
+uv run --frozen python -m escaping_site.local_draft <draft-path>
 ```
+
+The `issue` payload describes an Issues v1 draft. For a Discussions v2 site, use the [Discussions contract](../../../docs/contracts/content-export-v2.md) and the site's Discussion draft workflow to check category and labels. A successful local lint only covers the shared content rules.
 
 Pass the path as one argument, not interpolated shell code. This real module is
 read-only: exit 0 emits JSON with `issue` (title, body, labels) and an empty
